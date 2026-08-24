@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CallId, createAssistantMessage, createMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
-import { serializeRequest } from '../src/serialize.ts'
+import { kiroToolAliases, serializeRequest } from '../src/serialize.ts'
 import type { WireUserInputMessage } from '../src/types.ts'
 
 const SOURCE = { kind: 'plugin' as const, plugin: 'test' }
@@ -136,9 +136,21 @@ describe('serializeRequest', () => {
     }])
   })
 
-  it('refuses a tool name the service rejects', () => {
+  it('aliases a tool name the service rejects, and reverses it', () => {
+    const name = 'mcp__tdesign-vue-next__select-component'
+    const wire = 'mcp__tdesign_vue_next__select_component'
+    const request = serialize([user('hi')], {
+      tools: [{ name, description: 'd', parameters: {} }],
+    })
+    expect(currentOf(request).userInputMessageContext?.tools?.[0]?.toolSpecification.name).toBe(wire)
+    expect(kiroToolAliases([name]).get(wire)).toBe(name)
+    // A name Kiro already accepts stays verbatim, so it needs no alias entry.
+    expect(kiroToolAliases(['get_weather']).size).toBe(0)
+  })
+
+  it('refuses a tool name no alias can rescue', () => {
     expect(() => serialize([user('hi')], {
-      tools: [{ name: 'get-weather', description: 'd', parameters: {} }],
+      tools: [{ name: '9lives', description: 'd', parameters: {} }],
     })).toThrowError(expect.objectContaining({ code: 'UNSUPPORTED_TOOL_NAME' }))
   })
 

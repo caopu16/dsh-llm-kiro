@@ -173,12 +173,17 @@ function parsePayload<T>(frame: WireFrame): T {
 /**
  * Translate decoded frames into harness chunks.
  * @param frames - decoded event-stream frames in arrival order.
+ * @param aliases - wire tool name to harness tool name, for names the
+ *   serializer had to alias onto Kiro's stricter pattern.
  * @returns deltas as they arrive, then every `block-end`, then one terminal
  *   `finish`. No `usage` chunk is emitted: the operation reports consumed
  *   account credits rather than token counts.
  * @throws `LlmError` for an in-band service exception frame or a malformed payload.
  */
-export async function* translate(frames: AsyncIterable<WireFrame>): AsyncGenerator<StreamChunk> {
+export async function* translate(
+  frames: AsyncIterable<WireFrame>,
+  aliases: ReadonlyMap<string, string> = new Map(),
+): AsyncGenerator<StreamChunk> {
   const router = new TextRouter()
   const order: OpenBlock[] = []
   const toolBlocks = new Map<string, OpenBlock>()
@@ -233,7 +238,8 @@ export async function* translate(frames: AsyncIterable<WireFrame>): AsyncGenerat
           toolBlocks.set(event.toolUseId, block)
           yield { type: 'block-start', index: block.index, blockType: 'tool-call' }
         }
-        if (event.name !== undefined) block.name = event.name
+        // The model answers with the wire name; the harness dispatches on its own.
+        if (event.name !== undefined) block.name = aliases.get(event.name) ?? event.name
         const fragment = event.input ?? ''
         block.text += fragment
         yield {

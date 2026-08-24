@@ -34,6 +34,12 @@ const CONTINUATION = '[system: conversation continues]'
 const TOOL_RESULTS_ONLY = 'Tool results provided.'
 /** Tool names CodeWhisperer accepts verbatim. */
 const TOOL_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/
+/**
+ * Characters Kiro rejects that other routes accept. MCP public names are
+ * `[A-Za-z0-9_-]` (`mcp__tdesign-vue-next__select-component`), so refusing
+ * outright would make every hyphenated tool unusable on this route.
+ */
+const ALIASED_TOOL_NAME_CHARS = /[^A-Za-z0-9_]/g
 
 /** Adapter-level request defaults resolved from plugin config. */
 export interface RequestDefaults {
@@ -115,19 +121,43 @@ function assertTextOnly(blocks: readonly ContentBlock[]): void {
 }
 
 /**
- * Validate one tool name against the wire pattern.
+ * Map one harness tool name onto the wire pattern.
+ *
+ * A name Kiro already accepts travels verbatim; otherwise illegal characters
+ * become `_`. The alias is a pure function of the name, so history and the
+ * live turn agree, and {@link kiroToolAliases} reverses it for dispatch.
  * @param name - the harness tool name.
- * @returns the same name.
- * @throws `LlmError('UNSUPPORTED_TOOL_NAME')` when Kiro would reject it.
+ * @returns the wire name.
+ * @throws `LlmError('UNSUPPORTED_TOOL_NAME')` when no alias can be formed
+ *   (empty, over-long, or not starting with a letter).
  */
 function assertToolName(name: string): string {
-  if (!TOOL_NAME_PATTERN.test(name)) {
-    throw new LlmError(
-      `Kiro rejects tool name "${name}"; names must match ${String(TOOL_NAME_PATTERN)}`,
-      'UNSUPPORTED_TOOL_NAME',
-    )
+  if (TOOL_NAME_PATTERN.test(name)) return name
+  const aliased = name.replace(ALIASED_TOOL_NAME_CHARS, '_')
+  if (TOOL_NAME_PATTERN.test(aliased)) return aliased
+  throw new LlmError(
+    `Kiro rejects tool name "${name}"; names must match ${String(TOOL_NAME_PATTERN)}`,
+    'UNSUPPORTED_TOOL_NAME',
+  )
+}
+
+/**
+ * Reverse {@link assertToolName} for one turn's tool set.
+ *
+ * The model answers with the wire name, but the harness dispatches on its own.
+ * ponytail: last alias wins on collision (`a-b` and `a_b` offered together);
+ * the MCP bridge upstream already hashes distinct identities apart, so add a
+ * disambiguating suffix only if a real collision appears.
+ * @param names - the harness tool names offered on this turn.
+ * @returns wire name to harness name, only for names an alias changed.
+ */
+export function kiroToolAliases(names: readonly string[]): Map<string, string> {
+  const aliases = new Map<string, string>()
+  for (const name of names) {
+    const wire = assertToolName(name)
+    if (wire !== name) aliases.set(wire, name)
   }
-  return name
+  return aliases
 }
 
 /** Serialize the tool-result blocks of one message. */

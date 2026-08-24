@@ -24,6 +24,17 @@ export interface RequestDefaults {
     reasoningEffort?: 'off' | 'low' | 'medium' | 'high' | undefined;
 }
 /**
+ * Reverse {@link assertToolName} for one turn's tool set.
+ *
+ * The model answers with the wire name, but the harness dispatches on its own.
+ * ponytail: last alias wins on collision (`a-b` and `a_b` offered together);
+ * the MCP bridge upstream already hashes distinct identities apart, so add a
+ * disambiguating suffix only if a real collision appears.
+ * @param names - the harness tool names offered on this turn.
+ * @returns wire name to harness name, only for names an alias changed.
+ */
+export declare function kiroToolAliases(names: readonly string[]): Map<string, string>;
+/**
  * Build the complete wire request.
  *
  * The final user turn becomes `currentMessage` and carries the tool schemas;

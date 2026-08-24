@@ -26,7 +26,7 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { decodeFrames } from './eventstream.ts'
-import { serializeRequest } from './serialize.ts'
+import { kiroToolAliases, serializeRequest } from './serialize.ts'
 import type { RequestDefaults } from './serialize.ts'
 import { post } from './transport.ts'
 import { translate } from './translate.ts'
@@ -290,6 +290,9 @@ export class KiroAdapter extends LlmAdapter {
       })
     }
 
-    yield* translate(decodeFrames(response.body, onActivity))
+    yield* translate(
+      decodeFrames(response.body, onActivity),
+      kiroToolAliases((options.tools ?? []).map(tool => tool.name)),
+    )
   }
 }

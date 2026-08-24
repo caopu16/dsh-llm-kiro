@@ -48,10 +48,12 @@ export declare class TextRouter {
 /**
  * Translate decoded frames into harness chunks.
  * @param frames - decoded event-stream frames in arrival order.
+ * @param aliases - wire tool name to harness tool name, for names the
+ *   serializer had to alias onto Kiro's stricter pattern.
  * @returns deltas as they arrive, then every `block-end`, then one terminal
  *   `finish`. No `usage` chunk is emitted: the operation reports consumed
  *   account credits rather than token counts.
  * @throws `LlmError` for an in-band service exception frame or a malformed payload.
  */
-export declare function translate(frames: AsyncIterable<WireFrame>): AsyncGenerator<StreamChunk>;
+export declare function translate(frames: AsyncIterable<WireFrame>, aliases?: ReadonlyMap<string, string>): AsyncGenerator<StreamChunk>;
 export {};
