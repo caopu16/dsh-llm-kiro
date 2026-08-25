@@ -85,7 +85,11 @@ export interface KiroConnectionOptions {
    * permitted proxy.
    */
   proxyUrl?: string
-  /** CodeWhisperer profile the account bills against; omitted uses the account default. */
+  /**
+   * CodeWhisperer profile the account bills against. Omitted falls back to the
+   * ARN the signed-in Kiro client recorded on disk, and only an account whose
+   * clients recorded none sends no profile at all.
+   */
   profileArn?: string
   /** Request defaults applied to every call. */
   defaults: RequestDefaults
@@ -247,10 +251,14 @@ export class KiroAdapter extends LlmAdapter {
   ): AsyncIterable<StreamChunk> {
     const token = await this.config.resolveToken(connection, signal)
     const region = connection.region ?? token.region
+    // An IdC or Enterprise account has no implicit default profile: a request
+    // naming none is refused with 403 "User is not authorized to make this
+    // call.", so the signed-in client's own ARN stands in when config omits it.
+    const profileArn = connection.profileArn ?? token.profileArn
     // Prepared before the transport call so a serialization failure keeps its
     // own diagnosis instead of being relabeled a transport failure.
     const body = JSON.stringify(
-      serializeRequest(options, connection.defaults, randomUUID(), connection.profileArn),
+      serializeRequest(options, connection.defaults, randomUUID(), profileArn),
     )
     const response = await post({
       url: `https://q.${region}.amazonaws.com/generateAssistantResponse`,

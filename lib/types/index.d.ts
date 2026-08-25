@@ -9,8 +9,9 @@
  * place when it changes.
  *
  * Credentials are not configured here. Kiro's own IDE or CLI sign-in owns the
- * token files under `~/.aws/sso/cache`, and this plugin reads and refreshes
- * them rather than introducing a second place to store the same secret.
+ * token files under `~/.aws/sso/cache` and the profile ARN under its
+ * `globalStorage`, and this plugin reads and refreshes them rather than
+ * introducing a second place to restate the same facts.
  *
  * @module @deepseek-ai/dsh-llm-kiro
  */
@@ -20,7 +21,7 @@ import type { RetryPolicyConfig } from '@deepseek-ai/dsh-llm';
 import type { KiroCatalogModel, KiroConnectionOptions } from './adapter.ts';
 export { DEFAULT_CONTEXT_WINDOW, DEFAULT_STREAM_IDLE_TIMEOUT_MS, KiroAdapter, httpErrorCode, } from './adapter.ts';
 export type { KiroAdapterOptions, KiroCatalogModel, KiroConnectionOptions } from './adapter.ts';
-export { clearTokenCache, resolveToken } from './auth.ts';
+export { clearTokenCache, discoverProfileArn, resolveToken } from './auth.ts';
 export type { KiroToken, TokenSourceOptions } from './auth.ts';
 export type { RequestDefaults } from './serialize.ts';
 export type * from './types.ts';
@@ -43,7 +44,12 @@ export interface Config {
     proxyUrl?: string;
     /** Region selecting the endpoint; omitted follows the signed-in token file. */
     region?: string;
-    /** CodeWhisperer profile ARN; omitted uses the account default. */
+    /**
+     * CodeWhisperer profile ARN. Omitted follows the ARN the signed-in Kiro
+     * client recorded on disk, which is what an IdC or Enterprise account needs:
+     * such an account has no implicit default profile and refuses a request that
+     * names none. Set this only to override that discovery.
+     */
     profileArn?: string;
     /** Deployment thinking policy; `disabled` limits every request to `off`. */
     thinking?: 'enabled' | 'disabled';

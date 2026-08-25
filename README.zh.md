@@ -62,7 +62,7 @@ llm-kiro:
 |---|---|---|
 | `proxyUrl` | 无(直连) | 所有 Kiro 请求的出口,`http://` 或 `https://`,可带 `user:pass@`。取值非法时插件加载失败。 |
 | `region` | 跟随已登录 token | 选择 `q.<region>.amazonaws.com` 端点。 |
-| `profileArn` | 账号默认值 | 计费所用的 CodeWhisperer profile。 |
+| `profileArn` | 已登录客户端自己的 ARN | 计费所用的 CodeWhisperer profile;从 Kiro 的 `profile.json` 发现,只在需要覆盖时才设。 |
 | `thinking` | `enabled` | `disabled` 会把每个请求锁定在 `off`。 |
 | `reasoningEffort` | `off` | `off`、`low`、`medium` 或 `high`。 |
 | `defaultContextWindow` | `200000` | 模型无确切容量时使用的容量。 |
@@ -107,6 +107,8 @@ Kiro 按请求出口授权模型系列,而不仅仅看账号权益。从未授�
 ## 凭据
 
 适配器读取 `~/.aws/sso/cache/kiro-auth-token.json` 以及它指名的同级 device-registration 文件。当已存的 access token 仍然有效时直接使用;否则用 refresh token 换取新的,并**只缓存在内存中**。那些文件由 Kiro 自己的登录流程拥有并写入,回写会与本插件无法协调的进程发生竞争。
+
+profile ARN 以同样方式发现:读取已登录的 Kiro 客户端写在 `globalStorage` 下的 `profile.json`(先 `~/.kiro-server/data/User/globalStorage/kiro.kiroagent/`,再 `~/.kiro/...`)。这是必需项而非便利项:IdC 或 Enterprise 账号没有隐式默认 profile,不带 profile 的请求会以 403 `User is not authorized to make this call.` 被拒。个人账号不需要 profile,所以文件缺失或损坏不算错误——请求就不带它。配置优先于发现:只在需要覆盖时才设 `profileArn`。
 
 未登录时,首个请求以 `MISSING_CREDENTIAL` 失败并指明预期路径,而不是在加载期失败或静默不产出。
 

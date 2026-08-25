@@ -44,7 +44,11 @@ export interface KiroConnectionOptions {
      * permitted proxy.
      */
     proxyUrl?: string;
-    /** CodeWhisperer profile the account bills against; omitted uses the account default. */
+    /**
+     * CodeWhisperer profile the account bills against. Omitted falls back to the
+     * ARN the signed-in Kiro client recorded on disk, and only an account whose
+     * clients recorded none sends no profile at all.
+     */
     profileArn?: string;
     /** Request defaults applied to every call. */
     defaults: RequestDefaults;

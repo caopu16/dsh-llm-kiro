@@ -27,6 +27,19 @@ const SSO_CACHE_DIR = ['.aws', 'sso', 'cache']
 const TOKEN_FILE = 'kiro-auth-token.json'
 /** Region used when the token file names none. */
 const DEFAULT_REGION = 'us-east-1'
+/**
+ * Files Kiro's own clients write the active profile ARN to, tried in order.
+ * An IdC or Enterprise account has no implicit default profile — the service
+ * answers a request that names none with 403 "User is not authorized to make
+ * this call." — so the ARN is a credential fact discovered beside the token
+ * rather than something the user restates as configuration.
+ */
+const PROFILE_FILES: readonly (readonly string[])[] = [
+  // The remote-server extension host, the layout this adapter is verified against.
+  ['.kiro-server', 'data', 'User', 'globalStorage', 'kiro.kiroagent', 'profile.json'],
+  // The desktop IDE keeps the same globalStorage layout under its own root.
+  ['.kiro', 'data', 'User', 'globalStorage', 'kiro.kiroagent', 'profile.json'],
+]
 
 /** Kiro's on-disk token file. */
 interface TokenFile {
@@ -36,6 +49,11 @@ interface TokenFile {
   /** Basename of the sibling device-registration file holding the client pair. */
   clientIdHash?: string
   region?: string
+}
+
+/** Kiro's on-disk active-profile file. */
+interface ProfileFile {
+  arn?: string
 }
 
 /** Kiro's on-disk device-registration file. */
@@ -60,12 +78,20 @@ export interface KiroToken {
   region: string
   /** Epoch milliseconds after which this token stops being accepted. */
   expiresAt: number
+  /**
+   * Profile ARN the signed-in Kiro client bills against, when one is on disk.
+   * Absent for an account whose clients wrote no profile file; configuration
+   * outranks it, exactly as it does for {@link KiroToken.region}.
+   */
+  profileArn?: string
 }
 
 /** Everything {@link resolveToken} needs, so tests can supply files and clock. */
 export interface TokenSourceOptions {
   /** Directory holding the token and registration files; defaults to the user's SSO cache. */
   cacheDir?: string
+  /** Root the profile files are resolved against; defaults to the user's home. */
+  homeDir?: string
   /** Refresh this many milliseconds before actual expiry. */
   expiryBufferMs: number
   /** HTTP transport for the refresh call, so a configured proxy applies to it too. */
@@ -100,6 +126,32 @@ async function readJsonFile<T>(path: string, what: string): Promise<T> {
   }
 }
 
+/**
+ * Read the profile ARN the signed-in Kiro client recorded.
+ *
+ * Absence is a normal outcome, not a failure: a personal account reaches the
+ * service without a profile, so a missing or unreadable file yields
+ * `undefined` and lets the request proceed rather than refusing it here.
+ * @param homeDir - root the candidate paths resolve against.
+ * @returns the ARN from the first candidate that has one.
+ */
+export async function discoverProfileArn(homeDir?: string): Promise<string | undefined> {
+  const root = homeDir ?? homedir()
+  for (const parts of PROFILE_FILES) {
+    let parsed: ProfileFile
+    try {
+      parsed = JSON.parse(await readFile(join(root, ...parts), 'utf8')) as ProfileFile
+    } catch {
+      // Absent, unreadable, or malformed: try the next client layout. The ARN
+      // is optional, so a broken file must not fail a request the service
+      // would have accepted without one.
+      continue
+    }
+    if (typeof parsed.arn === 'string' && parsed.arn.length > 0) return parsed.arn
+  }
+  return undefined
+}
+
 /** Last refreshed token, reused until it approaches expiry. */
 let cached: KiroToken | undefined
 
@@ -113,6 +165,7 @@ export function clearTokenCache(): void {
  * @param refreshToken - the stored refresh token.
  * @param registration - the client pair that issued it.
  * @param region - OIDC region.
+ * @param profileArn - the discovered profile ARN, carried onto the fresh token.
  * @param options - transport and clock configuration.
  * @returns the fresh token.
  * @throws `LlmError('AUTH')` when the endpoint refuses the grant.
@@ -121,6 +174,7 @@ async function refresh(
   refreshToken: string,
   registration: RegistrationFile,
   region: string,
+  profileArn: string | undefined,
   options: TokenSourceOptions,
 ): Promise<KiroToken> {
   if (registration.clientId === undefined || registration.clientSecret === undefined) {
@@ -147,7 +201,12 @@ async function refresh(
     throw new LlmError('Kiro token refresh returned no access token', 'AUTH', { status })
   }
   const lifetimeSeconds = parsed.expiresIn ?? parsed.expires_in ?? 3600
-  return { accessToken, region, expiresAt: Date.now() + lifetimeSeconds * 1000 }
+  return {
+    accessToken,
+    region,
+    expiresAt: Date.now() + lifetimeSeconds * 1000,
+    ...profileArn === undefined ? {} : { profileArn },
+  }
 }
 
 /**
@@ -155,7 +214,8 @@ async function refresh(
  *
  * The in-memory token is preferred, then the token Kiro has on disk, and only
  * a request that finds neither usable spends an OIDC refresh — so a session
- * running beside the Kiro IDE normally reuses the IDE's own fresh token.
+ * running beside the Kiro IDE normally reuses the IDE's own fresh token. The
+ * profile ARN Kiro recorded rides along, since it is part of the same sign-in.
  * @param options - file location, expiry buffer, and refresh transport.
  * @returns a token whose remaining lifetime exceeds the configured buffer.
  * @throws `LlmError` with `MISSING_CREDENTIAL`, `INVALID_CREDENTIAL`, or `AUTH`.
@@ -167,11 +227,17 @@ export async function resolveToken(options: TokenSourceOptions): Promise<KiroTok
   const directory = options.cacheDir ?? join(homedir(), ...SSO_CACHE_DIR)
   const token = await readJsonFile<TokenFile>(join(directory, TOKEN_FILE), 'token file')
   const region = token.region ?? DEFAULT_REGION
+  const profileArn = await discoverProfileArn(options.homeDir)
   const fileExpiry = token.expiresAt === undefined ? 0 : Date.parse(token.expiresAt)
   if (token.accessToken !== undefined
     && Number.isFinite(fileExpiry)
     && now < fileExpiry - options.expiryBufferMs) {
-    return { accessToken: token.accessToken, region, expiresAt: fileExpiry }
+    return {
+      accessToken: token.accessToken,
+      region,
+      expiresAt: fileExpiry,
+      ...profileArn === undefined ? {} : { profileArn },
+    }
   }
 
   if (token.refreshToken === undefined || token.clientIdHash === undefined) {
@@ -184,6 +250,6 @@ export async function resolveToken(options: TokenSourceOptions): Promise<KiroTok
     join(directory, `${token.clientIdHash}.json`),
     'device registration',
   )
-  cached = await refresh(token.refreshToken, registration, region, options)
+  cached = await refresh(token.refreshToken, registration, region, profileArn, options)
   return cached
 }

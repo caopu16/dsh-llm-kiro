@@ -62,7 +62,7 @@ Every field is optional:
 |---|---|---|
 | `proxyUrl` | none (direct) | Egress for every Kiro request, `http://` or `https://`, with optional `user:pass@`. An invalid value fails plugin loading. |
 | `region` | the signed-in token's region | Selects the `q.<region>.amazonaws.com` endpoint. |
-| `profileArn` | the account default | CodeWhisperer profile the account bills against. |
+| `profileArn` | the signed-in client's own ARN | CodeWhisperer profile the account bills against; discovered from Kiro's `profile.json`, so set this only to override it. |
 | `thinking` | `enabled` | `disabled` locks every request to effort `off`. |
 | `reasoningEffort` | `off` | `off`, `low`, `medium`, or `high`. |
 | `defaultContextWindow` | `200000` | Capacity used for a model with no exact value. |
@@ -107,6 +107,8 @@ The proxy is opened as an HTTP `CONNECT` tunnel with TLS negotiated inside it, s
 ## Credentials
 
 The adapter reads `~/.aws/sso/cache/kiro-auth-token.json` plus the sibling device-registration file it names. When the stored access token is still valid it is used as-is; otherwise the adapter exchanges the refresh token for a fresh one and caches that **in memory only**. Kiro owns those files and writes them from its own sign-in, so writing back would race a process this plugin does not coordinate with.
+
+The profile ARN is discovered the same way, from the `profile.json` the signed-in Kiro client writes under its `globalStorage` (`~/.kiro-server/data/User/globalStorage/kiro.kiroagent/`, then `~/.kiro/...`). This is required rather than convenient: an IdC or Enterprise account has no implicit default profile, and a request naming none is refused with 403 `User is not authorized to make this call.` A personal account needs no profile, so a missing or malformed file is not an error — the request simply carries none. Configuration outranks discovery: set `profileArn` only to override it.
 
 A missing sign-in fails the first request with `MISSING_CREDENTIAL` naming the expected path, rather than failing at load or silently producing nothing.
 
