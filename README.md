@@ -126,7 +126,7 @@ A missing sign-in fails the first request with `MISSING_CREDENTIAL` naming the e
 
 **What the model sees.** The response is a `vnd.amazon.eventstream` frame sequence. Text and thinking share one channel delimited by `<thinking>` markers; the adapter routes them into harness text and reasoning blocks, holding back only a tail short enough to be a partial marker so a marker split across frames is still recognized. The open-weight routes additionally leak a `<｜DSML｜` tool-call preamble into that channel, which is suppressed as a prompt-format artifact.
 
-**Token effect.** No token counts are available: the operation reports consumed account credits rather than usage, so no `usage` chunk is emitted and token-pressure consumers fall back to their own estimates.
+**Token effect.** Kiro reports context occupancy, not token counts: each response stream ends with a `contextUsageEvent` carrying the percentage of the model's context window the request consumed, and the adapter emits it as a `usage` chunk by multiplying that percentage by the model's window. Output tokens and cache splits are not reported and are counted as zero.
 
 **KV Cache effect.** Loop-retained blocks append to the next request like any other adapter's.
 
@@ -136,7 +136,7 @@ A missing sign-in fails the first request with `MISSING_CREDENTIAL` naming the e
 
 ## Known Limitations and Deferred Work
 
-- **No token usage.** Kiro reports credits, not tokens, so `usage` chunks are never emitted and pressure-sensitive plugins cannot measure this route exactly.
+- **Coarse token usage.** Kiro reports only the percentage of the context window a request consumed, so the emitted `usage` chunk carries the derived input count and a zero output count: pressure tracking is accurate, billing-style breakdowns are not.
 - **No image input.** Image content is refused with `UNSUPPORTED_CONTENT` rather than silently flattened, though the wire operation does accept images.
 - **Tool names must match `^[A-Za-z][A-Za-z0-9_]{0,63}$`.** A name that does not is aliased by replacing every illegal character with `_` (so `mcp__a-b__c-d` goes on the wire as `mcp__a_b__c_d`) and reversed before dispatch; only a name no alias can rescue (empty, over-long, or not starting with a letter) is refused with `UNSUPPORTED_TOOL_NAME`. Two names that alias to the same wire name in one turn collide, last one wins.
 - **SOCKS proxies are unsupported.** Only `http://` and `https://` egress; a SOCKS proxy would need a dependency this package avoids.

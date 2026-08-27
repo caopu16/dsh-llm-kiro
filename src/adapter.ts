@@ -298,9 +298,15 @@ export class KiroAdapter extends LlmAdapter {
       })
     }
 
+    // The context usage event reports occupancy as a percentage of the
+    // model's window, so the window must be in scope when the stream is
+    // translated; the same fallback chain as resolveModel applies.
+    const contextWindow = connection.models
+      .find(model => model.id === options.model)?.contextWindow ?? connection.defaultContextWindow
     yield* translate(
       decodeFrames(response.body, onActivity),
       kiroToolAliases((options.tools ?? []).map(tool => tool.name)),
+      contextWindow,
     )
   }
 }

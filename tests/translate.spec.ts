@@ -23,9 +23,12 @@ async function collect(chunks: AsyncIterable<StreamChunk>): Promise<StreamChunk[
   return collected
 }
 
+/** Context window the `run` helper translates usage percentages against. */
+const TEST_CONTEXT_WINDOW = 200_000
+
 /** Translate a byte buffer end to end, as the adapter does. */
 function run(buffer: Uint8Array, chunkSize = 4096): Promise<StreamChunk[]> {
-  return collect(translate(decodeFrames(chunked(buffer, chunkSize))))
+  return collect(translate(decodeFrames(chunked(buffer, chunkSize)), new Map(), TEST_CONTEXT_WINDOW))
 }
 
 /** Concatenated text of every emitted text delta. */
@@ -173,13 +176,34 @@ describe('translate', () => {
       event('contextUsageEvent', '{"contextUsagePercentage":2.5}'),
       event('meteringEvent', '{"unit":"credit","unitPlural":"credits","usage":0.02}'),
     ))
-    expect(chunks).toEqual([{
-      type: 'finish',
-      reason: {
-        kind: 'error',
-        failure: { message: 'Kiro returned a completed response with no content', code: EMPTY_RESPONSE_CODE },
+    expect(chunks).toEqual([
+      { type: 'usage', usage: { inputTokens: 5000, outputTokens: 0 } },
+      {
+        type: 'finish',
+        reason: {
+          kind: 'error',
+          failure: { message: 'Kiro returned a completed response with no content', code: EMPTY_RESPONSE_CODE },
+        },
       },
-    }])
+    ])
+  })
+
+  it('emits a usage chunk from the context usage event', async () => {
+    const chunks = await run(join(
+      textFrame('Hello'),
+      event('contextUsageEvent', '{"contextUsagePercentage":12.5}'),
+    ))
+    expect(chunks).toContainEqual({ type: 'usage', usage: { inputTokens: 25000, outputTokens: 0 } })
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+  })
+
+  it('ignores a context usage event without a finite percentage', async () => {
+    const chunks = await run(join(
+      textFrame('Hi'),
+      event('contextUsageEvent', '{}'),
+    ))
+    expect(chunks.filter(chunk => chunk.type === 'usage')).toEqual([])
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
   })
 
   it('ignores empty text frames', async () => {
@@ -196,7 +220,7 @@ describe('translate', () => {
     )
     const decoded: WireFrame[] = []
     for await (const one of decodeFrames(chunked(exception, 4096))) decoded.push(one)
-    await expect(collect(translate(framesOf(...decoded))))
+    await expect(collect(translate(framesOf(...decoded), new Map(), TEST_CONTEXT_WINDOW)))
       .rejects.toMatchObject({ code: 'throttlingException' })
   })
 

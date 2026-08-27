@@ -126,7 +126,7 @@ profile ARN 以同样方式发现:读取已登录的 Kiro 客户端写在 `globa
 
 **模型看到什么。** 响应是 `vnd.amazon.eventstream` 帧序列。文本与 thinking 共用一个通道,以 `<thinking>` 标记分隔;适配器将它们分流为 harness 的 text 与 reasoning 块,只保留短到可能是残缺标记的尾部,因此跨帧断开的标记仍能被识别。开放权重路由还会把 `<｜DSML｜` 工具调用前导码泄漏进该通道,它作为提示词格式产物被抑制。
 
-**Token 影响。** 拿不到 token 计数:该操作报告消耗的账号 credits 而非 usage,所以不会发出 `usage` chunk,依赖 token 压力的消费方只能自行估算。
+**Token 影响。** Kiro 报告的是上下文占用而非 token 计数:每次响应流以 `contextUsageEvent` 结尾,携带本次请求消耗的模型上下文窗口百分比,适配器用模型窗口乘上该百分比,以 `usage` chunk 形式发出。输出 token 与缓存拆分不提供,按 0 计。
 
 **KV Cache 影响。** 被循环保留的块会追加到下一个请求,与其他适配器一致。
 
@@ -136,7 +136,7 @@ profile ARN 以同样方式发现:读取已登录的 Kiro 客户端写在 `globa
 
 ## 已知限制与待办
 
-- **没有 token 用量。** Kiro 报告 credits 而非 token,所以永不发出 `usage` chunk,对压力敏感的插件无法精确度量此路由。
+- **粗粒度的 token 用量。** Kiro 只报告请求消耗的上下文窗口百分比,因此发出的 `usage` chunk 携带由此推算的输入计数,输出计数为 0:压力跟踪是准确的,计费级明细做不到。
 - **不支持图片输入。** 图片内容以 `UNSUPPORTED_CONTENT` 拒绝而非静默压平,尽管服务端操作本身接受图片。
 - **工具名必须匹配 `^[A-Za-z][A-Za-z0-9_]{0,63}$`。** 不匹配的名称会把非法字符逐个替换为 `_` 做别名(`mcp__a-b__c-d` 上线为 `mcp__a_b__c_d`),派发前再反查回来;只有别名也救不回来的名称(空、超长、不以字母开头)才以 `UNSUPPORTED_TOOL_NAME` 拒绝。同一轮里别名撞车的两个名称以最后一个为准。
 - **不支持 SOCKS 代理。** 仅 `http://` 与 `https://` 出口;SOCKS 需要引入本包刻意避免的依赖。

@@ -7,8 +7,8 @@
  * scanner that holds back only a tail short enough to be a partial marker, so
  * markers split across frames are still recognized without delaying output.
  *
- * The stream carries no finish event and no token counts: the frame sequence
- * simply ends. The terminal reason is therefore derived — `tool-calls` when
+ * The stream carries no finish event: the frame sequence simply ends. The
+ * terminal reason is therefore derived — `tool-calls` when
  * the model opened any tool call, `stop` otherwise, and `EMPTY_RESPONSE` for a
  * stream that produced no content at all.
  *
@@ -50,10 +50,14 @@ export declare class TextRouter {
  * @param frames - decoded event-stream frames in arrival order.
  * @param aliases - wire tool name to harness tool name, for names the
  *   serializer had to alias onto Kiro's stricter pattern.
- * @returns deltas as they arrive, then every `block-end`, then one terminal
- *   `finish`. No `usage` chunk is emitted: the operation reports consumed
- *   account credits rather than token counts.
+ * @param contextWindow - combined request/response context capacity of the
+ *   model this stream belongs to; the `contextUsageEvent` percentage is
+ *   relative to it.
+ * @returns deltas as they arrive, every `block-end`, one `usage` chunk
+ *   when a context usage event lands, then one terminal `finish`. The usage
+ *   chunk is derived from the provider's own context occupancy: the event
+ *   carries a percentage, not token counts, so the window converts it.
  * @throws `LlmError` for an in-band service exception frame or a malformed payload.
  */
-export declare function translate(frames: AsyncIterable<WireFrame>, aliases?: ReadonlyMap<string, string>): AsyncGenerator<StreamChunk>;
+export declare function translate(frames: AsyncIterable<WireFrame>, aliases: ReadonlyMap<string, string> | undefined, contextWindow: number): AsyncGenerator<StreamChunk>;
 export {};

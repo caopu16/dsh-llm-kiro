@@ -7,8 +7,8 @@
  * scanner that holds back only a tail short enough to be a partial marker, so
  * markers split across frames are still recognized without delaying output.
  *
- * The stream carries no finish event and no token counts: the frame sequence
- * simply ends. The terminal reason is therefore derived — `tool-calls` when
+ * The stream carries no finish event: the frame sequence simply ends. The
+ * terminal reason is therefore derived — `tool-calls` when
  * the model opened any tool call, `stop` otherwise, and `EMPTY_RESPONSE` for a
  * stream that produced no content at all.
  *
@@ -19,6 +19,7 @@ import { CallId, EMPTY_RESPONSE_CODE, LlmError } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, FinishReason, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type {
   WireAssistantResponseEvent,
+  WireContextUsageEvent,
   WireFrame,
   WireToolUseEvent,
 } from './types.ts'
@@ -175,14 +176,19 @@ function parsePayload<T>(frame: WireFrame): T {
  * @param frames - decoded event-stream frames in arrival order.
  * @param aliases - wire tool name to harness tool name, for names the
  *   serializer had to alias onto Kiro's stricter pattern.
- * @returns deltas as they arrive, then every `block-end`, then one terminal
- *   `finish`. No `usage` chunk is emitted: the operation reports consumed
- *   account credits rather than token counts.
+ * @param contextWindow - combined request/response context capacity of the
+ *   model this stream belongs to; the `contextUsageEvent` percentage is
+ *   relative to it.
+ * @returns deltas as they arrive, every `block-end`, one `usage` chunk
+ *   when a context usage event lands, then one terminal `finish`. The usage
+ *   chunk is derived from the provider's own context occupancy: the event
+ *   carries a percentage, not token counts, so the window converts it.
  * @throws `LlmError` for an in-band service exception frame or a malformed payload.
  */
 export async function* translate(
   frames: AsyncIterable<WireFrame>,
   aliases: ReadonlyMap<string, string> = new Map(),
+  contextWindow: number,
 ): AsyncGenerator<StreamChunk> {
   const router = new TextRouter()
   const order: OpenBlock[] = []
@@ -251,10 +257,28 @@ export async function* translate(
         }
         break
       }
+      case 'contextUsageEvent': {
+        // The only token information Kiro reports: the percentage of the
+        // model's context window the request consumed. The harness measures
+        // context occupancy from `usage` chunks, so without this the
+        // pressure projections never move and compaction cannot trigger.
+        const event = parsePayload<WireContextUsageEvent>(frame)
+        const percentage = event.contextUsagePercentage
+        if (typeof percentage === 'number' && Number.isFinite(percentage)) {
+          yield {
+            type: 'usage',
+            usage: {
+              inputTokens: Math.max(0, Math.round(contextWindow * percentage / 100)),
+              outputTokens: 0,
+            },
+          }
+        }
+        break
+      }
       default:
-        // contextUsageEvent, meteringEvent, followupPrompt, and future event
-        // types carry no harness vocabulary; the protocol grows by adding
-        // cases here, never by surfacing unknown frames as content.
+        // meteringEvent, followupPrompt, and future event types carry no
+        // harness vocabulary; the protocol grows by adding cases here, never
+        // by surfacing unknown frames as content.
         break
     }
   }
